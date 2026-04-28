@@ -1,0 +1,1602 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>丛林 TD 地图 - 炮塔阵地</title>
+  <style>
+    *{margin:0;padding:0;box-sizing:border-box}
+    body{overflow:hidden;background:#0a120a;font-family:'Segoe UI',sans-serif}
+    #c{width:100vw;height:100vh;display:block}
+
+    #ui{
+      position:fixed;bottom:24px;left:50%;transform:translateX(-50%);
+      background:rgba(0,0,0,0.6);backdrop-filter:blur(10px);
+      border:1px solid rgba(255,255,255,0.06);border-radius:12px;
+      padding:12px 20px;display:flex;gap:14px;align-items:center;z-index:10;
+      color:rgba(200,230,180,0.5);font-size:12px;flex-wrap:wrap;justify-content:center;
+    }
+    #ui .title{color:#88cc66;font-weight:600;font-size:14px;letter-spacing:1px}
+    #ui .key{background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.08);border-radius:4px;padding:1px 7px;font-size:10px;color:rgba(200,230,180,0.4)}
+    .sep{width:1px;height:18px;background:rgba(255,255,255,0.06)}
+
+    @media(max-width:640px){#ui{gap:8px;padding:8px 12px;width:94%;font-size:11px}.sep{display:none}}
+  </style>
+</head>
+<body>
+  <div id="c"></div>
+  <div id="ui">
+    <span class="title">🌴 丛林 TD 地图</span>
+    <span class="sep"></span>
+    <span>拖拽旋转 · 滚轮缩放</span>
+    <span class="sep"></span>
+    <span><span class="key">F</span> 开火</span>
+    <span><span class="key">U</span> 升级炮塔</span>
+  </div>
+
+  <script type="importmap">{
+    "imports":{
+      "three":"https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.module.js",
+      "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/"
+    }
+  }</script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // ═══════════════════════════════════════════════════
+    //  场景
+    // ═══════════════════════════════════════════════════
+    const c = document.getElementById('c');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x2d4630);
+    scene.fog = new THREE.Fog(0x2d4630, 22, 50);
+
+    const camera = new THREE.PerspectiveCamera(40, c.clientWidth / c.clientHeight, 0.1, 60);
+    camera.position.set(14, 10, 18);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(c.clientWidth, c.clientHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.9;
+    c.appendChild(renderer.domElement);
+
+    const orbit = new OrbitControls(camera, renderer.domElement);
+    orbit.target.set(0, 0.5, 0);
+    orbit.enableDamping = true;
+    orbit.dampingFactor = 0.08;
+    orbit.minDistance = 5;
+    orbit.maxDistance = 40;
+    orbit.maxPolarAngle = Math.PI / 2.2;
+    orbit.update();
+
+    // ═══════════════════════════════════════════════════
+    //  灯光
+    // ═══════════════════════════════════════════════════
+    scene.add(new THREE.AmbientLight(0x8899aa, 0.3));
+    scene.add(new THREE.HemisphereLight(0xaabb88, 0x112211, 0.5));
+
+    const sun = new THREE.DirectionalLight(0xffeedd, 0.85);
+    sun.position.set(8, 12, 6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 40;
+    sun.shadow.camera.left = -18;
+    sun.shadow.camera.right = 18;
+    sun.shadow.camera.top = 18;
+    sun.shadow.camera.bottom = -18;
+    sun.shadow.bias = -0.002;
+    scene.add(sun);
+
+    scene.add(new THREE.DirectionalLight(0x88bbff, 0.2).position.set(-5, 4, -3));
+    scene.add(new THREE.DirectionalLight(0xffeecc, 0.12).position.set(-3, 2, 6));
+
+    // ═══════════════════════════════════════════════════
+    //  地形高度函数
+    // ═══════════════════════════════════════════════════
+    function getH(x, z) {
+      let h = 0;
+      h += Math.sin(x * 0.18 + 1.2) * Math.cos(z * 0.25 + 0.8) * 0.35;
+      h += Math.sin(x * 0.4 + z * 0.6) * 0.12;
+      h += Math.cos(x * 0.15 - z * 0.25 + 0.5) * 0.08;
+      // 炮塔平台隆起
+      const dx = x - 1.5, dz = z - 0.5;
+      const d = Math.sqrt(dx * dx + dz * dz);
+      if (d < 2.2) h += Math.cos(d / 2.2 * Math.PI / 2) * 0.35;
+      return h;
+    }
+
+    function sampleH(x, z) {
+      return getH(x, z);
+    }
+
+    // ═══════════════════════════════════════════════════
+    //  地形网格
+    // ═══════════════════════════════════════════════════
+    const TS = 24, SEG = 100;
+    const tGeo = new THREE.PlaneGeometry(TS, TS, SEG, SEG);
+    tGeo.rotateX(-Math.PI / 2);
+    const pos = tGeo.attributes.position.array;
+    const colors = new Float32Array(pos.length);
+    const vertexColors = [];
+
+    // 草地色板
+    function grassColor(h, x, z) {
+      const base = 0.25 + h * 0.4;
+      const r = 0.15 + Math.random() * 0.06 + base * 0.1;
+      const g = 0.35 + Math.random() * 0.1 + base * 0.15;
+      const b = 0.08 + Math.random() * 0.05;
+      return [r, g, b];
+    }
+
+    // 使用固定种子的伪随机（保证每次刷新一致）
+    function seededRand(seed) {
+      let s = seed;
+      return () => { s = (s * 16807 + 0) % 2147483647; return (s - 1) / 2147483646; };
+    }
+    const rng = seededRand(42);
+
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i], z = pos[i + 2];
+      const h = getH(x, z);
+      pos[i + 1] = h;
+      const [r, g, b] = grassColor(h, x, z);
+      vertexColors.push(r, g, b);
+    }
+    tGeo.setAttribute('color', new THREE.Float32BufferAttribute(vertexColors, 3));
+    tGeo.computeVertexNormals();
+
+    const tMat = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.85, metalness: 0, flatShading: false,
+    });
+    const terrain = new THREE.Mesh(tGeo, tMat);
+    terrain.receiveShadow = true;
+    terrain.castShadow = true;
+    scene.add(terrain);
+
+    // ═══════════════════════════════════════════════════
+    //  路径
+    // ═══════════════════════════════════════════════════
+    const pathPts = [
+      new THREE.Vector3(-9.0, 0, -8.0),
+      new THREE.Vector3(-7.0, 0, -5.5),
+      new THREE.Vector3(-4.5, 0, -3.5),
+      new THREE.Vector3(-2.0, 0, -1.5),
+      new THREE.Vector3(0.5, 0, 0.5),
+      new THREE.Vector3(3.0, 0, 2.5),
+      new THREE.Vector3(6.0, 0, 4.5),
+      new THREE.Vector3(9.0, 0, 7.0),
+    ];
+    const curve = new THREE.CatmullRomCurve3(pathPts);
+
+    function createPathMesh(curve, width, segs) {
+      const pts = [];
+      const idx = [];
+      const pathLen = curve.getLength();
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const p = curve.getPoint(t);
+        const tangent = curve.getTangent(t);
+        const perp = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+
+        // 采样地形高度
+        const hL = getH(p.x - perp.x * width / 2, p.z - perp.z * width / 2);
+        const hR = getH(p.x + perp.x * width / 2, p.z + perp.z * width / 2);
+        const hC = getH(p.x, p.z);
+
+        // 轻微抬高避免与地形穿插
+        const rise = 0.02;
+        pts.push(p.x - perp.x * width / 2, hL + rise, p.z - perp.z * width / 2);
+        pts.push(p.x + perp.x * width / 2, hR + rise, p.z + perp.z * width / 2);
+
+        if (i > 0) {
+          const b = (i - 1) * 2;
+          idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return g;
+    }
+
+    const pathMesh = new THREE.Mesh(
+      createPathMesh(curve, 0.55, 120),
+      new THREE.MeshStandardMaterial({ color: 0x8a7a5a, roughness: 0.95, metalness: 0 })
+    );
+    pathMesh.receiveShadow = true;
+    scene.add(pathMesh);
+
+    // 路径边线
+    const edgePts = [];
+    for (let i = 0; i <= 150; i++) {
+      const t = i / 100;
+      const p = curve.getPoint(t);
+      const h = getH(p.x, p.z) + 0.02;
+      edgePts.push(new THREE.Vector3(p.x, h, p.z));
+    }
+    const edgeGeo = new THREE.BufferGeometry().setFromPoints(edgePts);
+    const edgeLine = new THREE.Line(edgeGeo, new THREE.LineBasicMaterial({ color: 0x6a5a3a, transparent: true, opacity: 0.15 }));
+    scene.add(edgeLine);
+
+    // 起点/终点位置（供后续使用）
+    const spawnPos = curve.getPoint(0);
+    const endPos = curve.getPoint(1);
+    const spawnH = getH(spawnPos.x, spawnPos.z);
+    const endH = getH(endPos.x, endPos.z);
+
+    // ═══════════════════════════════════════════════════
+    //  炮塔（Lv.3 完全体能量炮塔）
+    // ═══════════════════════════════════════════════════
+    // ── 材质 ──
+    function M2(c, o = {}) {
+      return new THREE.MeshStandardMaterial({
+        color: c, roughness: o.r ?? 0.7, metalness: o.m ?? 0.15,
+        emissive: o.e ?? 0, emissiveIntensity: o.ei ?? 0,
+        transparent: o.t ?? false, opacity: o.o ?? 1, map: o.map ?? null,
+      });
+    }
+
+    const mat = {
+      olive: M2(0x3a5a22), dark: M2(0x1a2a12), brown: M2(0x7a6a3a),
+      metal: M2(0x2a2a2a, { r: 0.5, m: 0.6 }),
+      metalL: M2(0x4a4a4a, { r: 0.4, m: 0.7 }),
+      cyan: M2(0x44ddff, { r: 0.2, m: 0.8, e: 0x44ddff, ei: 0.5 }),
+      green: M2(0x44ff88, { r: 0.2, m: 0.3, e: 0x44ff88, ei: 0.4 }),
+      gold: M2(0xccaa44, { r: 0.3, m: 0.8, e: 0x664400, ei: 0.2 }),
+      red: M2(0xcc4433, { r: 0.4, m: 0.6 }),
+      core: M2(0x44ffaa, { r: 0.1, m: 0.2, e: 0x44ffaa, ei: 1.5 }),
+      wglow: M2(0xffffff, { e: 0xffffff, ei: 0.3, r: 0.1 }),
+    };
+
+    // ── 炮塔位置 ──
+    const towerPos = new THREE.Vector3(1.5, 0, 0.5);
+    const towerH = getH(towerPos.x, towerPos.z);
+
+    const turret = new THREE.Group();
+    turret.position.set(towerPos.x, towerH, towerPos.z);
+    turret.scale.set(0.28, 0.28, 0.28);
+
+    const yawG = new THREE.Group();
+    yawG.position.y = 0.08;
+    const barrelP = new THREE.Group();
+
+    // 便捷几何
+    const cyl = (rt, rb, h, s = 8) => new THREE.CylinderGeometry(rt, rb, h, s);
+    const tor = (r, t, rs = 6, ts = 12) => new THREE.TorusGeometry(r, t, rs, ts);
+    const sph = (r, ws = 12, hs = 8) => new THREE.SphereGeometry(r, ws, hs);
+    const bx = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+
+    function addRing(r, y, t, g) {
+      const m = new THREE.Mesh(tor(r, t || 0.035, 6, 12), mat.metalL);
+      m.position.y = y; m.rotation.x = Math.PI / 2; g.add(m);
+    }
+    function riv(r, y, c, s, g) {
+      for (let i = 0; i < c; i++) {
+        const a = i / c * Math.PI * 2;
+        const m = new THREE.Mesh(sph(s || 0.07, 6, 5), mat.metal);
+        m.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+        m.scale.y = 0.4; g.add(m);
+      }
+    }
+
+    // 底座
+    const bR = [2.7, 2.4, 2.2, 2.0];
+    const bH = [0.35, 0.25, 0.12];
+    const baseG = new THREE.Group();
+
+    [ [bR[1]*0.9, bR[0], bH[0], mat.olive, 6],
+      [bR[2], bR[1], bH[1], mat.dark, 6],
+      [bR[3], bR[2], bH[2], mat.olive, 6],
+    ].forEach(([rt, rb, h, m, s]) => {
+      const mesh = new THREE.Mesh(cyl(rb*0.9, rt*1.1, h, s), m);
+      mesh.position.y = h/2; mesh.castShadow = true; mesh.receiveShadow = true; baseG.add(mesh);
+    });
+
+    riv(bR[0]*0.88, bH[0]-0.01, 6, 0.09, baseG);
+    riv(bR[2]*0.95, bH[0]+bH[1]-0.01, 6, 0.07, baseG);
+
+    // 底座装甲支撑 (Lv3)
+    for (let i = 0; i < 6; i++) {
+      const a = i/6*Math.PI*2;
+      const br = new THREE.Mesh(bx(0.15, 0.5, 0.35), mat.metal);
+      br.position.set(Math.cos(a)*bR[0]*1.02, 0.25, Math.sin(a)*bR[0]*1.02);
+      br.lookAt(0, 0.25, 0); baseG.add(br);
+    }
+
+    turret.add(baseG);
+
+    // 旋转体
+    yawG.position.y = bH[0] + bH[1] + bH[2];
+
+    const bh = [0.7, 0.6], br = [1.8, 2.1];
+    const l1 = new THREE.Mesh(cyl(br[0], br[1], bh[0], 8), mat.olive);
+    l1.position.y = bh[0]/2; l1.castShadow = true; yawG.add(l1);
+    addRing(br[0]*0.85, 0.06, 0.035, yawG);
+    addRing(br[1]*0.95, bh[0]-0.04, 0.035, yawG);
+
+    const u1 = new THREE.Mesh(cyl(br[0]*0.82, br[0]*0.95, bh[1], 8), mat.olive);
+    u1.position.y = bh[0] + bh[1]/2; u1.castShadow = true; yawG.add(u1);
+    addRing(br[0]*0.85, bh[0]+bh[1]-0.04, 0.03, yawG);
+
+    // 穹顶
+    const dome = new THREE.Mesh(sph(br[0]*0.8, 16, 10), mat.olive);
+    dome.position.y = bh[0] + bh[1] + 0.12; dome.scale.y = 0.36/br[0];
+    dome.castShadow = true; yawG.add(dome);
+    addRing(br[0]*0.75, bh[0]+bh[1]+0.02, 0.03, yawG);
+
+    // Lv3 能量核心
+    const core = new THREE.Mesh(sph(0.18), mat.core);
+    core.position.set(0, bh[0]*0.6, br[0]*0.7); yawG.add(core);
+    const cRing = new THREE.Mesh(tor(0.25, 0.025, 8, 16), mat.cyan);
+    cRing.position.copy(core.position); cRing.rotation.x = Math.PI/2; yawG.add(cRing);
+
+    // 装甲板
+    for (let i = 0; i < 4; i++) {
+      const a = i*Math.PI/2 + Math.PI/4;
+      const pl = new THREE.Mesh(bx(0.6, 0.3, 0.05), mat.dark);
+      pl.position.set(Math.cos(a)*br[1]*0.92, bh[0]*0.5, Math.sin(a)*br[1]*0.92);
+      pl.lookAt(0, bh[0]*0.5, 0); yawG.add(pl);
+    }
+
+    // 炮管
+    barrelP.position.set(0, 0.75, 1.1);
+    yawG.add(barrelP);
+
+    const breech = new THREE.Mesh(bx(0.5, 0.28, 0.25), mat.metal);
+    breech.position.z = -0.1; barrelP.add(breech);
+
+    const bRoot = new THREE.Mesh(cyl(0.26, 0.32, 0.2, 10), mat.metalL);
+    bRoot.rotation.x = Math.PI/2; bRoot.position.z = 0.2; barrelP.add(bRoot);
+
+    const bLen = 2.6, bRad = 0.22;
+    const barrel = new THREE.Mesh(cyl(bRad*0.9, bRad, bLen, 12), mat.metalL);
+    barrel.rotation.x = Math.PI/2; barrel.position.z = 0.2 + bLen/2;
+    barrel.castShadow = true; barrelP.add(barrel);
+
+    // 3 能量线圈
+    for (let i = 0; i < 3; i++) {
+      const cz = 0.4 + bLen * (i+1)/4;
+      const coil = new THREE.Mesh(tor(bRad*1.3+0.08, 0.04, 8, 16), mat.cyan);
+      coil.position.z = cz; coil.rotation.x = Math.PI/2; barrelP.add(coil);
+      const glow = new THREE.Mesh(tor(bRad*1.5, 0.015, 8, 16),
+        M2(0x44ddff, { e: 0x44ddff, ei: 0.6, t: true, o: 0.4 }));
+      glow.position.z = cz; glow.rotation.x = Math.PI/2; barrelP.add(glow);
+    }
+
+    // 炮口
+    const muzzle = new THREE.Mesh(cyl(bRad*0.9, bRad*1.2, 0.1, 10), mat.metal);
+    muzzle.rotation.x = Math.PI/2; muzzle.position.z = 0.2 + bLen + 0.05; barrelP.add(muzzle);
+    const mRing = new THREE.Mesh(tor(bRad*1.5, 0.025, 8, 16), mat.cyan);
+    mRing.position.z = 0.2 + bLen + 0.1; mRing.rotation.x = Math.PI/2; barrelP.add(mRing);
+
+    // 散热片
+    for (let fi = 0; fi < 6; fi++) {
+      const fa = fi/6*Math.PI*2;
+      const fin = new THREE.Mesh(bx(0.02, 0.15, bLen*0.4), mat.dark);
+      fin.position.set(Math.cos(fa)*bRad*1.1, Math.sin(fa)*bRad*1.1, 0.2 + bLen*0.3);
+      fin.lookAt(0, 0, 0.2 + bLen*0.3); barrelP.add(fin);
+    }
+
+    // 雷达 (旋转)
+    const radar = new THREE.Group();
+    radar.position.set(0, bh[0] + bh[1] + 0.4, 0);
+    const dish = new THREE.Mesh(sph(0.12, 10, 8), mat.cyan);
+    dish.scale.set(1, 0.3, 0.6); radar.add(dish);
+    for (let ri = 0; ri < 3; ri++) {
+      const ra = ri/3*Math.PI*2;
+      const arm = new THREE.Mesh(bx(0.02, 0.02, 0.25), mat.metalL);
+      arm.position.set(Math.cos(ra)*0.08, 0, Math.sin(ra)*0.08);
+      arm.rotation.z = ra; radar.add(arm);
+    }
+    yawG.add(radar);
+
+    // 天线
+    const antB = new THREE.Mesh(cyl(0.06, 0.08, 0.12, 6), mat.metal);
+    antB.position.y = bh[0] + bh[1] + 0.35; yawG.add(antB);
+    const antR = new THREE.Mesh(cyl(0.02, 0.03, 0.35, 6), mat.metal);
+    antR.position.y = bh[0] + bh[1] + 0.55; yawG.add(antR);
+    const antBall = new THREE.Mesh(sph(0.07, 8, 6), mat.cyan);
+    antBall.position.y = bh[0] + bh[1] + 0.72; yawG.add(antBall);
+
+    // 指示灯
+    const ind = new THREE.Mesh(sph(0.06, 8, 6),
+      M2(0x44ddff, { e: 0x44ddff, ei: 1 }));
+    ind.position.set(0.7, 0.15, 0.7); yawG.add(ind);
+
+    turret.add(yawG);
+    scene.add(turret);
+
+    // ═══════════════════════════════════════════════════
+    //  额外防御塔
+    // ═══════════════════════════════════════════════════
+    const towerPositions = [towerPos];
+
+    // ── 导弹发射塔 ──
+    function buildMissileTower(pos) {
+      const g = new THREE.Group();
+      const h = getH(pos.x, pos.z);
+      g.position.set(pos.x, h, pos.z);
+      g.scale.set(0.5, 0.5, 0.5);
+
+      const base = new THREE.Mesh(cyl(1.6, 2.0, 0.25, 6), mat.olive);
+      base.position.y = 0.125; base.castShadow = true; base.receiveShadow = true; g.add(base);
+      const base2 = new THREE.Mesh(cyl(1.2, 1.4, 0.12, 6), mat.dark);
+      base2.position.y = 0.31; base2.castShadow = true; g.add(base2);
+      riv(1.5, 0.23, 6, 0.06, g);
+
+      // 发射器（旋转）
+      const pod = new THREE.Group();
+      pod.position.y = 0.55;
+      pod.userData.isMissilePod = true;
+      g.add(pod);
+
+      const housing = new THREE.Mesh(bx(0.9, 0.25, 0.7), mat.dark);
+      housing.position.y = 0.125; pod.add(housing);
+
+      // 4枚导弹
+      for (const [mx, mz] of [[-0.3, -0.2], [0.3, -0.2], [-0.3, 0.2], [0.3, 0.2]]) {
+        const tube = new THREE.Mesh(cyl(0.08, 0.1, 0.3, 8), mat.metalL);
+        tube.position.set(mx, 0.3, mz); pod.add(tube);
+        const tip = new THREE.Mesh(sph(0.05, 6, 6), M2(0xcc3333, { r: 0.3 }));
+        tip.position.set(mx, 0.45, mz); pod.add(tip);
+      }
+
+      // 雷达
+      const rd = new THREE.Group();
+      rd.position.set(0, 0.3, 0.4);
+      rd.userData.isRadarDish = true;
+      pod.add(rd);
+      const dish = new THREE.Mesh(sph(0.06, 8, 6), mat.cyan);
+      dish.scale.set(0.6, 0.2, 0.3); rd.add(dish);
+      rd.add(new THREE.Mesh(cyl(0.01, 0.015, 0.08, 6), mat.metal));
+
+      return g;
+    }
+
+    const missilePos = new THREE.Vector3(-5.0, 0, -1.0);
+    const missileTower = buildMissileTower(missilePos);
+    scene.add(missileTower);
+    towerPositions.push(missilePos);
+
+    // ── 电磁塔 ──
+    function buildTeslaTower(pos) {
+      const g = new THREE.Group();
+      const h = getH(pos.x, pos.z);
+      g.position.set(pos.x, h, pos.z);
+      g.scale.set(0.45, 0.45, 0.45);
+
+      const base = new THREE.Mesh(cyl(1.4, 1.7, 0.2, 8), mat.metal);
+      base.position.y = 0.1; base.castShadow = true; base.receiveShadow = true; g.add(base);
+      const base2 = new THREE.Mesh(cyl(1.0, 1.1, 0.1, 8), mat.dark);
+      base2.position.y = 0.25; g.add(base2);
+
+      const pole = new THREE.Mesh(cyl(0.12, 0.18, 1.6, 8), mat.metal);
+      pole.position.y = 1.05; g.add(pole);
+
+      // 3层能量线圈
+      for (let i = 0; i < 3; i++) {
+        const cy = 0.4 + i * 0.45;
+        const coil = new THREE.Mesh(tor(0.30 + i*0.04, 0.025, 8, 16), mat.cyan);
+        coil.position.y = cy; coil.rotation.x = Math.PI/2; g.add(coil);
+        const glow = new THREE.Mesh(tor(0.24 + i*0.03, 0.012, 8, 16),
+          M2(0x44ddff, { e: 0x44ddff, ei: 0.8, t: true, o: 0.4 }));
+        glow.position.y = cy; glow.rotation.x = Math.PI/2; g.add(glow);
+      }
+
+      // 能量球
+      const ball = new THREE.Mesh(sph(0.1, 10, 8),
+        M2(0x44ddff, { e: 0x44ddff, ei: 2, t: true, o: 0.9 }));
+      ball.position.y = 1.8; ball.userData.isTeslaBall = true; g.add(ball);
+
+      // 支撑臂
+      for (let i = 0; i < 4; i++) {
+        const a = i/4*Math.PI*2;
+        const s = new THREE.Mesh(cyl(0.015, 0.02, 0.25, 6), mat.metal);
+        s.position.set(Math.cos(a)*0.22, 1.62, Math.sin(a)*0.22);
+        s.lookAt(0, 1.85, 0); g.add(s);
+      }
+
+      return g;
+    }
+
+    const teslaPos = new THREE.Vector3(4.5, 0, 2.5);
+    const teslaTower = buildTeslaTower(teslaPos);
+    scene.add(teslaTower);
+    towerPositions.push(teslaPos);
+
+    // ═══════════════════════════════════════════════════
+    //  传送门（起点/终点）
+    // ═══════════════════════════════════════════════════
+    const portalMat = (c, opts) => M2(c, { t: true, ...opts });
+    const portalPoses = [spawnPos, endPos];
+
+    for (let pi = 0; pi < 2; pi++) {
+      const pp = portalPoses[pi];
+      const ph = pi === 0 ? spawnH : endH;
+
+      const outerRing = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.7, 32),
+        portalMat(0x44ddff, { e: 0x44ddff, ei: 0.6, o: 0.25, s: THREE.DoubleSide }));
+      outerRing.rotation.x = -Math.PI / 2;
+      outerRing.position.set(pp.x, ph + 0.005, pp.z);
+      outerRing.userData.isPortalRing = true;
+      scene.add(outerRing);
+
+      const innerRing = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.4, 24),
+        portalMat(0x88ffcc, { e: 0x88ffcc, ei: 0.4, o: 0.2, s: THREE.DoubleSide }));
+      innerRing.rotation.x = -Math.PI / 2;
+      innerRing.position.set(pp.x, ph + 0.008, pp.z);
+      innerRing.userData.isPortalInnerRing = true;
+      scene.add(innerRing);
+
+      for (let i = 0; i < 6; i++) {
+        const a = i / 6 * Math.PI * 2;
+        const pillar = new THREE.Mesh(cyl(0.015, 0.02, 0.5, 4),
+          portalMat(0x44ddff, { e: 0x44ddff, ei: 0.8, o: 0.5 }));
+        pillar.position.set(pp.x + Math.cos(a) * 0.5, ph + 0.25, pp.z + Math.sin(a) * 0.5);
+        pillar.userData.isPortalPillar = true;
+        pillar.userData.pillarAngle = a;
+        pillar.userData.pillarPhase = pi;
+        scene.add(pillar);
+      }
+
+      const topRing = new THREE.Mesh(tor(0.35, 0.025, 6, 12),
+        portalMat(0x44ddff, { e: 0x44ddff, ei: 0.5, o: 0.3 }));
+      topRing.position.set(pp.x, ph + 0.5, pp.z);
+      topRing.rotation.x = Math.PI / 2;
+      topRing.userData.isPortalTopRing = true;
+      scene.add(topRing);
+
+      const beam = new THREE.Mesh(cyl(0.01, 0.04, 0.4, 8),
+        portalMat(0x88ffcc, { e: 0x88ffcc, ei: 1.5, o: 0.4 }));
+      beam.position.set(pp.x, ph + 0.2, pp.z);
+      beam.userData.isPortalBeam = true;
+      scene.add(beam);
+
+      for (let i = 0; i < 6; i++) {
+        const orb = new THREE.Mesh(sph(0.015, 6, 6),
+          portalMat(0x88ffcc, { e: 0x88ffcc, ei: 2, o: 0.7 }));
+        orb.position.set(pp.x, ph + 0.25, pp.z);
+        orb.userData.isPortalOrb = true;
+        orb.userData.orbIndex = i;
+        orb.userData.orbPhase = pi;
+        scene.add(orb);
+      }
+    }
+
+    // ═══════════════════════════════════════════════════
+    //  植被
+    // ═══════════════════════════════════════════════════
+    const foliMats = [
+      M2(0x2a4a22, { r: 0.9 }), M2(0x3a5a2a, { r: 0.9 }),
+      M2(0x1e3a1e, { r: 0.9 }), M2(0x4a6a32, { r: 0.9 }),
+    ];
+    const trunkMat = M2(0x5a4a2a, { r: 0.9 });
+
+    function makeTree(x, z, s) {
+      const g = new THREE.Group();
+      const h = getH(x, z);
+      const sc = s || 0.9 + rng() * 0.9;
+
+      // 树干
+      const trunk = new THREE.Mesh(cyl(0.04*sc, 0.07*sc, 0.35*sc, 5), trunkMat);
+      trunk.position.y = 0.175*sc; g.add(trunk);
+
+      // 树冠 (3-4 球体)
+      const fm = foliMats[Math.floor(rng() * foliMats.length)];
+      for (let fi = 0; fi < 3 + Math.floor(rng() * 2); fi++) {
+        const fb = new THREE.Mesh(sph(0.12*sc*(0.8+rng()*0.5), 6, 5), fm);
+        fb.position.set(
+          (rng() - 0.5) * 0.25 * sc, 0.35*sc + rng() * 0.2*sc,
+          (rng() - 0.5) * 0.25 * sc
+        );
+        fb.scale.y = 0.7; g.add(fb);
+      }
+
+      g.position.set(x, h, z);
+      g.castShadow = true;
+      return g;
+    }
+
+    function makeBush(x, z) {
+      const g = new THREE.Group();
+      const h = getH(x, z);
+      const s = 0.2 + rng() * 0.3;
+      const fm = foliMats[Math.floor(rng() * foliMats.length)];
+
+      for (let i = 0; i < 2 + Math.floor(rng() * 3); i++) {
+        const b = new THREE.Mesh(sph(s * (0.6 + rng() * 0.6), 6, 5), fm);
+        b.position.set((rng() - 0.5) * s * 1.5, s * 0.3 + rng() * s * 0.5, (rng() - 0.5) * s * 1.5);
+        b.scale.y = 0.6; g.add(b);
+      }
+      g.position.set(x, h, z);
+      g.castShadow = true;
+      return g;
+    }
+
+    function makeRock(x, z) {
+      const h = getH(x, z);
+      const s = 0.1 + rng() * 0.2;
+      const rock = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(s, 0),
+        M2(0x5a5a4a, { r: 0.8, m: 0.3 })
+      );
+      rock.position.set(x, h + s * 0.3, z);
+      rock.rotation.set(rng() * 6, rng() * 6, rng() * 6);
+      rock.scale.set(1, 0.5 + rng() * 0.3, 1);
+      rock.castShadow = true;
+      return rock;
+    }
+
+    // 放置植被（避开路径和炮塔）
+    function isOnPath(x, z, margin) {
+      const m = margin || 0.5;
+      for (let i = 0; i <= 60; i++) {
+        const p = curve.getPoint(i / 60);
+        if (Math.sqrt((x - p.x)**2 + (z - p.z)**2) < m) return true;
+      }
+      return false;
+    }
+    function nearTower(x, z) {
+      for (const tp of towerPositions) {
+        const dx = x - tp.x, dz = z - tp.z;
+        if (dx*dx + dz*dz < 4) return true;
+      }
+      return false;
+    }
+
+    const trees = [];
+    for (let i = 0; i < 120; i++) {
+      const x = (rng() - 0.5) * 22, z = (rng() - 0.5) * 22;
+      if (Math.abs(x) < 2.5 && Math.abs(z) < 2.5) continue;
+      if (isOnPath(x, z, 0.9)) continue;
+      if (nearTower(x, z)) continue;
+      const t = makeTree(x, z);
+      scene.add(t); trees.push(t);
+    }
+
+    for (let i = 0; i < 180; i++) {
+      const x = (rng() - 0.5) * 23, z = (rng() - 0.5) * 23;
+      if (Math.abs(x) < 2.8 && Math.abs(z) < 2.8) continue;
+      if (isOnPath(x, z, 0.6)) continue;
+      if (nearTower(x, z)) continue;
+      scene.add(makeBush(x, z));
+    }
+
+    for (let i = 0; i < 50; i++) {
+      const x = (rng() - 0.5) * 22, z = (rng() - 0.5) * 22;
+      if (isOnPath(x, z, 0.5)) continue;
+      if (nearTower(x, z)) continue;
+      scene.add(makeRock(x, z));
+    }
+
+    // ═══════════════════════════════════════════════════
+    //  敌人
+    // ═══════════════════════════════════════════════════
+    let pathProgress = 0;
+    const pathSegs = 200;
+    const enemyG = new THREE.Group();
+
+    // 敌人模型 - 丛林机械蜘蛛（立体版）
+    const spiderMat = (c, o = {}) => M2(c, { r: o.r ?? 0.6, m: o.m ?? 0.3, ...o });
+    const brown = (o) => spiderMat(0x4a3a2a, o);
+    const dark = (o) => spiderMat(0x2a1a0a, o);
+    const tan = (o) => spiderMat(0x6a5a3a, o);
+    const metal = (o) => spiderMat(0x3a3a3a, { r: 0.4, m: 0.6, ...o });
+
+    // ── 腹部（后段主体） ──
+    const eAbdomen = new THREE.Mesh(
+      new THREE.SphereGeometry(0.17, 12, 10),
+      brown()
+    );
+    eAbdomen.scale.set(1.2, 0.75, 0.85);
+    eAbdomen.position.set(0, 0.02, -0.06);
+    enemyG.add(eAbdomen);
+
+    // 腹节装甲（多层叠加增加立体感）
+    for (let i = 0; i < 3; i++) {
+      const seg = new THREE.Mesh(
+        new THREE.SphereGeometry(0.15 - i * 0.02, 10, 8),
+        brown({ r: 0.5 })
+      );
+      seg.scale.set(1.0 - i * 0.1, 0.4, 0.6 - i * 0.1);
+      seg.position.set(0, 0.06, -0.06 + i * 0.06);
+      enemyG.add(seg);
+    }
+
+    // ── 胸部（前段主体） ──
+    const eThorax = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 12, 10),
+      brown()
+    );
+    eThorax.scale.set(0.9, 0.7, 0.75);
+    eThorax.position.set(0, 0.02, 0.08);
+    enemyG.add(eThorax);
+
+    // 胸甲连接部
+    const eMidJoint = new THREE.Mesh(
+      cyl(0.07, 0.09, 0.04, 8),
+      metal()
+    );
+    eMidJoint.position.set(0, -0.01, 0.0);
+    eMidJoint.rotation.x = Math.PI / 2;
+    enemyG.add(eMidJoint);
+
+    // ── 背甲（覆盖胸腹） ──
+    const eCarapace = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.06, 0.28),
+      tan({ r: 0.4, m: 0.3 })
+    );
+    eCarapace.position.set(0, 0.09, 0.0);
+    eCarapace.rotation.x = 0.1;
+    enemyG.add(eCarapace);
+
+    // 背甲脊棱 x3
+    for (let i = 0; i < 3; i++) {
+      const ridge = new THREE.Mesh(
+        new THREE.BoxGeometry(0.03, 0.03, 0.22),
+        tan({ r: 0.5 })
+      );
+      ridge.position.set(-0.08 + i * 0.08, 0.115, 0.0);
+      enemyG.add(ridge);
+    }
+
+    // 背甲侧斜面（增加立体感）
+    for (let side = -1; side <= 1; side += 2) {
+      const flank = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.035, 0.2),
+        brown({ r: 0.5 })
+      );
+      flank.position.set(side * 0.17, 0.06, 0.0);
+      flank.rotation.z = side * 0.3;
+      enemyG.add(flank);
+    }
+
+    // ── 头部 ──
+    const eHead = new THREE.Mesh(
+      new THREE.SphereGeometry(0.085, 10, 8),
+      brown()
+    );
+    eHead.scale.set(0.8, 0.7, 0.7);
+    eHead.position.set(0, 0.02, 0.17);
+    enemyG.add(eHead);
+
+    // 头甲
+    const eHeadPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.02, 0.06),
+      tan({ r: 0.4 })
+    );
+    eHeadPlate.position.set(0, 0.06, 0.17);
+    enemyG.add(eHeadPlate);
+
+    // 颚
+    for (let side = -1; side <= 1; side += 2) {
+      const jaw = new THREE.Mesh(
+        new THREE.BoxGeometry(0.025, 0.015, 0.04),
+        dark()
+      );
+      jaw.position.set(side * 0.04, -0.01, 0.21);
+      jaw.rotation.z = side * 0.2;
+      enemyG.add(jaw);
+    }
+
+    // ── 眼睛（2只发光红眼，突起的） ──
+    for (let side = -1; side <= 1; side += 2) {
+      const eyeBase = new THREE.Mesh(
+        cyl(0.015, 0.02, 0.02, 6),
+        metal()
+      );
+      eyeBase.position.set(side * 0.06, 0.05, 0.20);
+      enemyG.add(eyeBase);
+
+      const eye = new THREE.Mesh(
+        sph(0.02, 8, 6),
+        M2(0xff2200, { e: 0xff2200, ei: 2.5 })
+      );
+      eye.position.set(side * 0.06, 0.065, 0.21);
+      eye.userData.isEye = true;
+      enemyG.add(eye);
+    }
+
+    // ── 触角（2根带关节） ──
+    for (let side = -1; side <= 1; side += 2) {
+      const antBase = new THREE.Mesh(cyl(0.01, 0.014, 0.025, 4), metal());
+      antBase.position.set(side * 0.03, 0.06, 0.18);
+      enemyG.add(antBase);
+
+      const antG = new THREE.Group();
+      const seg1 = new THREE.Mesh(cyl(0.008, 0.012, 0.05, 4), tan());
+      seg1.position.y = 0.025;
+      seg1.rotation.z = side * 0.5;
+      antG.add(seg1);
+      const seg2 = new THREE.Mesh(cyl(0.005, 0.008, 0.045, 4), tan());
+      seg2.position.set(side * 0.035, 0.06, 0.0);
+      seg2.rotation.z = side * 0.7;
+      antG.add(seg2);
+      antG.position.set(side * 0.03, 0.07, 0.18);
+      enemyG.add(antG);
+    }
+
+    // ── 6条机械腿（粗壮多关节） ──
+    const legSeg1Mat = M2(0x3a2a1a, { r: 0.5, m: 0.3 });
+    const legSeg2Mat = M2(0x2a1a0a, { r: 0.6, m: 0.2 });
+    const legJointMat = M2(0x4a4a4a, { r: 0.3, m: 0.7 });
+
+    for (let side = -1; side <= 1; side += 2) {
+      for (let i = 0; i < 3; i++) {
+        const legG = new THREE.Group();
+        const spread = (i - 1) * 0.25;
+
+        // 基关节
+        const joint = new THREE.Mesh(sph(0.02, 6, 6), legJointMat);
+        joint.scale.set(1, 0.6, 1);
+        legG.add(joint);
+
+        // 腿节1（大腿 - 粗）
+        const seg1 = new THREE.Mesh(
+          new THREE.BoxGeometry(0.025, 0.035, 0.08),
+          legSeg1Mat
+        );
+        seg1.position.set(0, 0.04, 0);
+        seg1.rotation.x = spread * 0.3;
+        legG.add(seg1);
+
+        // 腿节1装饰环
+        const ring1 = new THREE.Mesh(tor(0.022, 0.006, 4, 6), legJointMat);
+        ring1.position.set(0, 0.04, 0.035);
+        ring1.rotation.x = Math.PI / 2;
+        legG.add(ring1);
+
+        // 腿节2（小腿 - 中等）
+        const seg2 = new THREE.Mesh(
+          new THREE.BoxGeometry(0.02, 0.025, 0.08),
+          legSeg2Mat
+        );
+        seg2.position.set(0, 0.0, 0.07);
+        seg2.rotation.x = 0.4;
+        legG.add(seg2);
+
+        // 腿节2装饰环
+        const ring2 = new THREE.Mesh(tor(0.017, 0.005, 4, 6), legJointMat);
+        ring2.position.set(0, 0.0, 0.1);
+        ring2.rotation.x = Math.PI / 2;
+        legG.add(ring2);
+
+        // 脚尖（尖刺）
+        const tip = new THREE.Mesh(
+          new THREE.ConeGeometry(0.012, 0.04, 4),
+          dark()
+        );
+        tip.position.set(0, -0.01, 0.11);
+        tip.rotation.x = 0.2;
+        legG.add(tip);
+
+        legG.position.set(side * 0.12, -0.03, -0.04 + i * 0.04);
+        legG.rotation.y = side * (0.3 + i * 0.1);
+        legG.rotation.z = side * 0.3;
+        legG.userData.legIndex = i;
+        legG.userData.side = side;
+        enemyG.add(legG);
+      }
+    }
+
+    // ── 尾部发光核心 ──
+    const eTailBase = new THREE.Mesh(
+      cyl(0.025, 0.035, 0.03, 6),
+      metal()
+    );
+    eTailBase.position.set(0, 0.0, -0.2);
+    enemyG.add(eTailBase);
+
+    const eTailGlow = new THREE.Mesh(
+      sph(0.03, 8, 6),
+      M2(0x44ff88, { e: 0x44ff88, ei: 1.5 })
+    );
+    eTailGlow.position.set(0, 0.0, -0.23);
+    eTailGlow.userData.isTailGlow = true;
+    enemyG.add(eTailGlow);
+
+    // 尾部光晕环
+    const tailRing = new THREE.Mesh(
+      tor(0.04, 0.008, 6, 8),
+      M2(0x44ff88, { e: 0x44ff88, ei: 0.5, t: true, o: 0.4 })
+    );
+    tailRing.position.set(0, 0.0, -0.2);
+    tailRing.rotation.x = Math.PI / 2;
+    enemyG.add(tailRing);
+
+    // ── 武器挂载点（肩部两侧的小型发射器） ──
+    for (let side = -1; side <= 1; side += 2) {
+      const launcher = new THREE.Mesh(
+        cyl(0.015, 0.02, 0.04, 6),
+        metal()
+      );
+      launcher.position.set(side * 0.18, 0.06, 0.02);
+      launcher.rotation.z = side * 0.3;
+      enemyG.add(launcher);
+
+      const muzzle = new THREE.Mesh(
+        sph(0.015, 6, 6),
+        M2(0x666666, { r: 0.3, m: 0.8 })
+      );
+      muzzle.position.set(side * 0.2, 0.04, 0.02);
+      enemyG.add(muzzle);
+    }
+
+    // 敌人血条
+    const hpBarBg = new THREE.Mesh(bx(0.4, 0.02, 0.05),
+      M2(0x333333, { r: 0.5 }));
+    hpBarBg.position.y = 0.3; enemyG.add(hpBarBg);
+    const hpBarFill = new THREE.Mesh(bx(0.38, 0.015, 0.04),
+      M2(0x44ff88, { e: 0x44ff88, ei: 0.3 }));
+    hpBarFill.position.y = 0.3; hpBarFill.position.z = 0.002;
+    hpBarFill.name = 'hpFill';
+    enemyG.add(hpBarFill);
+
+    scene.add(enemyG);
+    let enemyHP = 100;
+    let enemyAlive = true;
+
+    function resetEnemy() {
+      enemyHP = 100;
+      enemyAlive = true;
+      enemyG.visible = true;
+      updateEnemyHP();
+    }
+
+    function updateEnemyHP() {
+      const pct = enemyHP / 100;
+      const fill = enemyG.getObjectByName('hpFill');
+      if (fill) {
+        fill.scale.x = pct;
+        fill.position.x = -0.19 * (1 - pct);
+        fill.material.color.setHex(pct > 0.5 ? 0x44ff88 : pct > 0.25 ? 0xffaa44 : 0xff4444);
+        fill.material.emissive = new THREE.Color(fill.material.color);
+      }
+    }
+
+    function takeDamage(dmg) {
+      // 无敌模式：只显示受击特效，不扣血
+      // 实际伤害在终点消失时统一结算
+    }
+
+    // ═══════════════════════════════════════════════════
+    //  攻击系统
+    // ═══════════════════════════════════════════════════
+    let projectiles = [];
+    let particles = [];
+    let attackCD = 0;
+    let isCharging = false;
+    let chargeP = 0;
+    let chargeParts = [];
+    let recoil = false;
+    let recoilP = 0;
+
+    function aim() {
+      if (!enemyAlive) return false;
+      const ePos = enemyG.position.clone();
+      const tPos = new THREE.Vector3();
+      yawG.getWorldPosition(tPos);
+
+      const toT = new THREE.Vector3().subVectors(ePos, tPos);
+      const yawT = Math.atan2(toT.x, toT.z);
+      let diff = yawT - yawG.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI*2;
+      while (diff < -Math.PI) diff += Math.PI*2;
+      yawG.rotation.y += diff * 0.04;
+
+      const flat = Math.sqrt(toT.x*toT.x + toT.z*toT.z);
+      if (flat < 0.01) return false;
+      const pitchT = Math.atan2(toT.y, flat);
+      barrelP.rotation.x += (-pitchT - barrelP.rotation.x) * 0.03;
+
+      return Math.abs(diff) < 0.1 && Math.abs(pitchT + barrelP.rotation.x) < 0.08;
+    }
+
+    function getMuzzle() {
+      const p = new THREE.Vector3(0, 0, 0.2 + bLen + 0.1);
+      p.applyMatrix4(barrelP.matrixWorld);
+      const d = new THREE.Vector3(0, 0, 1);
+      d.applyQuaternion(barrelP.quaternion);
+      d.applyQuaternion(yawG.quaternion);
+      d.normalize();
+      return { p, d };
+    }
+
+    function startCharge() {
+      if (isCharging || attackCD > 0) return;
+      isCharging = true; chargeP = 0;
+      // 蓄力粒子
+      for (let i = 0; i < 15; i++) {
+        const cz = 0.4 + bLen * (i % 3 + 1) / 4;
+        const a = Math.random() * Math.PI*2, r = 0.3 + Math.random() * 0.15;
+        const pp = new THREE.Mesh(sph(0.02 + Math.random()*0.02, 6, 6),
+          M2(0x88ffcc, { e: 0x88ffcc, ei: 2, t: true, o: 0.8 }));
+        pp.position.set(Math.cos(a)*r, Math.sin(a)*r*0.6, cz);
+        pp.userData = { ba: pp.position.clone(), a, r, sp: 1 + Math.random()*2, ph: Math.random()*6, l: 1 };
+        barrelP.add(pp); chargeParts.push(pp);
+      }
+    }
+
+    function updateCharge(dt) {
+      if (!isCharging) return;
+      chargeP += dt * 1.5;
+      for (const p of chargeParts) {
+        const d = p.userData;
+        const a = d.a + d.sp * dt;
+        const r = d.r + Math.sin(chargeP * 4 + d.ph) * 0.05;
+        p.position.x = Math.cos(a) * r;
+        p.position.y = Math.sin(a) * r * 0.6;
+        p.position.z = d.ba.z + Math.sin(chargeP * 3 + d.ph) * 0.1;
+        p.material.emissiveIntensity = 1 + Math.sin(chargeP * 6 + d.ph) * 0.8;
+      }
+      if (chargeP >= 1) doFire();
+    }
+
+    function doFire() {
+      // 清理蓄力
+      for (const p of chargeParts) barrelP.remove(p);
+      chargeParts = []; isCharging = false; chargeP = 0;
+      if (!enemyAlive) return;
+
+      const mz = getMuzzle();
+      const bolt = new THREE.Mesh(sph(0.22, 10, 8),
+        M2(0x88ffcc, { e: 0x88ffcc, ei: 3, t: true }));
+      bolt.position.copy(mz.p); scene.add(bolt);
+
+      const glow = new THREE.PointLight(0x88ffcc, 4, 6);
+      glow.position.copy(mz.p); scene.add(glow);
+
+      const target = enemyG.position.clone(); target.y += 0.1;
+      const dir = new THREE.Vector3().subVectors(target, mz.p).normalize();
+      const spd = 12;
+
+      projectiles.push({
+        mesh: bolt, glow, pos: mz.p.clone(), dir, spd, target, age: 0, alive: true,
+        level: 3, trail: [],
+      });
+
+      // 炮口闪光
+      const flash = new THREE.Mesh(sph(0.5, 8, 8),
+        M2(0xffffff, { e: 0xffffff, ei: 4, t: true, o: 1 }));
+      flash.position.copy(mz.p); flash.position.add(mz.d.clone().multiplyScalar(0.2));
+      scene.add(flash);
+      particles.push({ mesh: flash, type: 'flash', life: 1, maxL: 0.2, age: 0, ss: 4 });
+
+      // 冲击波
+      for (let ri = 0; ri < 2; ri++) {
+        const r = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.15, 24),
+          M2(0x44ddff, { e: 0x44ddff, ei: 2, t: true, o: 0.8, s: THREE.DoubleSide }));
+        r.position.copy(mz.p); r.lookAt(mz.p.clone().add(mz.d));
+        scene.add(r);
+        particles.push({ mesh: r, type: 'wave', life: 1, maxL: 0.3 + ri*0.1, age: 0, es: 2 + ri*1.5 });
+      }
+
+      // 烟尘粒子
+      for (let i = 0; i < 12; i++) {
+        const p = new THREE.Mesh(sph(0.02 + Math.random()*0.03, 6, 6),
+          M2(0x88ffcc, { e: 0x88ffcc, ei: 1.5, t: true, o: 0.6 }));
+        p.position.copy(mz.p);
+        p.position.add(new THREE.Vector3((Math.random()-0.5)*0.1, (Math.random()-0.5)*0.1, (Math.random()-0.5)*0.1));
+        const v = mz.d.clone().multiplyScalar(1 + Math.random()*2);
+        v.x += (Math.random()-0.5) * 1.5; v.y += (Math.random()-0.5) * 1.5;
+        scene.add(p);
+        particles.push({ mesh: p, type: 'smoke', life: 1, maxL: 0.4 + Math.random()*0.4, age: 0, vel: v });
+      }
+
+      // 后坐力
+      recoil = true; recoilP = 0;
+
+      attackCD = 0.9;
+    }
+
+    function updateProj(dt) {
+      for (let i = projectiles.length - 1; i >= 0; i--) {
+        const p = projectiles[i];
+        if (!p.alive) {
+          scene.remove(p.mesh); scene.remove(p.glow);
+          projectiles.splice(i, 1); continue;
+        }
+        p.age += dt;
+        p.pos.add(p.dir.clone().multiplyScalar(p.spd * dt));
+        p.mesh.position.copy(p.pos); p.glow.position.copy(p.pos);
+
+        // 尾迹
+        if (p.age % 0.02 < dt) {
+          const t = new THREE.Mesh(sph(0.04, 6, 6),
+            M2(0x88ffcc, { e: 0x88ffcc, ei: 1.5, t: true, o: 0.5 }));
+          t.position.copy(p.pos); scene.add(t);
+          particles.push({ mesh: t, type: 'trail', life: 1, maxL: 0.25, age: 0 });
+        }
+
+        const dist = p.pos.distanceTo(p.target);
+        if (dist < 0.4 || p.age > 3) {
+          if (dist < 0.5 && enemyAlive) {
+            takeDamage(60);
+            // 命中闪烁
+            enemyG.children.forEach(ch => {
+              if (ch.material) { ch.material.emissive = new THREE.Color(0xff4400); ch.material.emissiveIntensity = 3; }
+            });
+            setTimeout(() => {
+              enemyG.children.forEach(ch => {
+                if (ch.material) { ch.material.emissive = new THREE.Color(0x000000); ch.material.emissiveIntensity = 0; }
+              });
+            }, 150);
+          }
+          createExplosion(p.pos);
+          p.alive = false;
+        }
+      }
+    }
+
+    function createExplosion(pos) {
+      const exp = new THREE.Mesh(sph(0.6, 10, 8),
+        M2(0xffffff, { e: 0xffffff, ei: 3, t: true, o: 1 }));
+      exp.position.copy(pos); scene.add(exp);
+      particles.push({ mesh: exp, type: 'explode', life: 1, maxL: 0.35, age: 0, ss: 3 });
+
+      const l = new THREE.PointLight(0xffffff, 5, 5);
+      l.position.copy(pos); scene.add(l);
+      particles.push({ mesh: l, type: 'light', life: 1, maxL: 0.25, age: 0 });
+
+      for (let i = 0; i < 20; i++) {
+        const d = new THREE.Mesh(sph(0.02 + Math.random()*0.03, 6, 6),
+          M2(Math.random()>0.5 ? 0x88ffcc : 0xff8844, { e: 0x88ffcc, ei: 2, t: true, o: 1 }));
+        d.position.copy(pos);
+        const v = new THREE.Vector3((Math.random()-0.5)*5, Math.random()*4, (Math.random()-0.5)*5);
+        scene.add(d);
+        particles.push({ mesh: d, type: 'debris', life: 1, maxL: 0.4 + Math.random()*0.4, age: 0, vel: v });
+      }
+    }
+
+    function createMissileExplosion(pos) {
+      // 火焰爆炸（橙色/红色，不同于能量炮塔的白色/青色）
+      const fireball = new THREE.Mesh(sph(0.35, 8, 8),
+        M2(0xff6633, { e: 0xff4400, ei: 3, t: true, o: 1 }));
+      fireball.position.copy(pos); scene.add(fireball);
+      particles.push({ mesh: fireball, type: 'explode', life: 1, maxL: 0.4, age: 0, ss: 2 });
+
+      const innerFire = new THREE.Mesh(sph(0.15, 8, 8),
+        M2(0xffcc44, { e: 0xffaa00, ei: 4, t: true, o: 1 }));
+      innerFire.position.copy(pos); scene.add(innerFire);
+      particles.push({ mesh: innerFire, type: 'explode', life: 1, maxL: 0.25, age: 0, ss: 1.5 });
+
+      const flashLight = new THREE.PointLight(0xff6600, 4, 4);
+      flashLight.position.copy(pos); scene.add(flashLight);
+      particles.push({ mesh: flashLight, type: 'light', life: 1, maxL: 0.2, age: 0 });
+
+      // 黑烟（比能量爆炸多且暗）
+      for (let i = 0; i < 15; i++) {
+        const p = new THREE.Mesh(sph(0.03 + Math.random()*0.04, 6, 6),
+          M2(0x333333, { t: true, o: 0.7 }));
+        p.position.copy(pos);
+        p.position.add(new THREE.Vector3((Math.random()-0.5)*0.1, Math.random()*0.05, (Math.random()-0.5)*0.1));
+        const v = new THREE.Vector3((Math.random()-0.5)*2, 0.5+Math.random()*1.5, (Math.random()-0.5)*2);
+        scene.add(p);
+        particles.push({ mesh: p, type: 'smoke', life: 1, maxL: 0.6+Math.random()*0.5, age: 0, vel: v });
+      }
+
+      // 火星碎片（橙色）
+      for (let i = 0; i < 12; i++) {
+        const d = new THREE.Mesh(sph(0.015 + Math.random()*0.02, 6, 6),
+          M2(0xff8844, { e: 0xff4400, ei: 2, t: true, o: 1 }));
+        d.position.copy(pos);
+        const v = new THREE.Vector3((Math.random()-0.5)*4, Math.random()*3, (Math.random()-0.5)*4);
+        scene.add(d);
+        particles.push({ mesh: d, type: 'debris', life: 1, maxL: 0.5+Math.random()*0.3, age: 0, vel: v });
+      }
+
+      // 地面弹坑（持续约1秒）
+      const crater = new THREE.Mesh(
+        new THREE.RingGeometry(0.05, 0.3, 16),
+        M2(0x1a1008, { r: 0.9 })
+      );
+      crater.position.set(pos.x, 0.01, pos.z);
+      crater.rotation.x = -Math.PI / 2;
+      scene.add(crater);
+      // 弹坑边缘发光
+      const craterGlow = new THREE.Mesh(
+        new THREE.RingGeometry(0.25, 0.32, 16),
+        M2(0xff4400, { e: 0xff4400, ei: 0.5, t: true, o: 0.3 })
+      );
+      craterGlow.position.set(pos.x, 0.015, pos.z);
+      craterGlow.rotation.x = -Math.PI / 2;
+      scene.add(craterGlow);
+      particles.push({ mesh: crater, type: 'crater', life: 1, maxL: 4.0, age: 0 });
+      particles.push({ mesh: craterGlow, type: 'crater', life: 1, maxL: 0.8, age: 0 });
+    }
+
+    function updateParticles(dt) {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.age += dt;
+        const t = p.age / p.maxL;
+        if (t >= 1) { scene.remove(p.mesh); particles.splice(i, 1); continue; }
+        if (p.type === 'flash') { p.mesh.scale.setScalar(1 + p.age * p.ss); p.mesh.material.opacity = 1 - t; }
+        else if (p.type === 'wave') { const s = 1 + p.age * p.es; p.mesh.scale.set(s, s, s); p.mesh.material.opacity = 0.7 * (1 - t); }
+        else if (p.type === 'smoke' || p.type === 'debris') {
+          if (p.vel) { p.mesh.position.add(p.vel.clone().multiplyScalar(dt)); p.vel.multiplyScalar(0.95); }
+          p.mesh.material.opacity = 1 - t; p.mesh.scale.setScalar(1 + t * 2);
+        } else if (p.type === 'trail') { p.mesh.material.opacity = 0.5 * (1 - t); p.mesh.scale.setScalar(1 - t * 0.5); }
+        else if (p.type === 'explode') { p.mesh.scale.setScalar(1 + p.age * p.ss); p.mesh.material.opacity = 1 - t; }
+        else if (p.type === 'tesla') { p.mesh.material.opacity = 1 - t; if (p.mesh.material.color) p.mesh.material.color.setHSL(0.55, 1, 0.5 + (1-t)*0.5); }
+        else if (p.type === 'crater') { p.mesh.material.opacity = 1 - t; if (t > 0.7) { const s = 1 + (t-0.7) * 2; p.mesh.scale.set(s, 1, s); } }
+        else if (p.type === 'light') { p.mesh.intensity = 5 * (1 - t); }
+      }
+    }
+
+    function updateRecoil(dt) {
+      if (!recoil) return;
+      recoilP += dt * 20;
+      if (recoilP >= 1) { recoil = false; barrelP.position.z = 1.1; return; }
+      const amt = -0.18;
+      const offset = recoilP < 0.3 ? amt * (recoilP / 0.3) : amt * (1 - (recoilP - 0.3) / 0.7) * (1 + Math.sin((recoilP - 0.3) / 0.7 * Math.PI * 2) * 0.3);
+      barrelP.position.z = 1.1 + offset;
+    }
+
+    // ═══════════════════════════════════════════════════
+    //  导弹塔 & 电磁塔 攻击系统
+    // ═══════════════════════════════════════════════════
+    let missileCD = 0;
+    let teslaCD = 0;
+    const missileProj = [];
+
+    function getMissileLaunchPos() {
+      const p = new THREE.Vector3(0, 0.5, 0);
+      p.applyMatrix4(missileTower.matrixWorld);
+      return p;
+    }
+
+    function getTeslaTopPos() {
+      const p = new THREE.Vector3(0, 0.55, 0);
+      p.applyMatrix4(teslaTower.matrixWorld);
+      return p;
+    }
+
+    function fireMissile() {
+      if (!enemyAlive) return;
+      const start = getMissileLaunchPos();
+      const target = enemyG.position.clone();
+      target.y += 0.1;
+
+      const missile = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.04, 0.055, 0.14, 6),
+        M2(0xdddddd, { r: 0.4, m: 0.3 })
+      );
+      missile.rotation.x = Math.PI / 2;
+      missile.position.copy(start);
+      scene.add(missile);
+
+      const tip = new THREE.Mesh(sph(0.035, 6, 6), M2(0xcc3333, { r: 0.3 }));
+      tip.position.copy(start);
+      tip.position.add(new THREE.Vector3(0, 0.07, 0));
+      scene.add(tip);
+
+      const flame = new THREE.PointLight(0xff6600, 1.5, 2);
+      flame.position.copy(start);
+      scene.add(flame);
+
+      const dir = new THREE.Vector3().subVectors(target, start).normalize();
+
+      missileProj.push({
+        mesh: missile, tip, flame,
+        pos: start.clone(), dir, spd: 9,
+        target: target.clone(),
+        age: 0, alive: true,
+      });
+
+      // 发射烟
+      for (let i = 0; i < 8; i++) {
+        const p = new THREE.Mesh(sph(0.015 + Math.random()*0.02, 6, 6),
+          M2(0x888888, { t: true, o: 0.5 }));
+        p.position.copy(start);
+        p.position.add(new THREE.Vector3((Math.random()-0.5)*0.06, (Math.random()-0.5)*0.06, (Math.random()-0.5)*0.06));
+        const v = new THREE.Vector3((Math.random()-0.5)*0.8, 0.3+Math.random()*0.8, (Math.random()-0.5)*0.8);
+        scene.add(p);
+        particles.push({ mesh: p, type: 'smoke', life: 1, maxL: 0.5+Math.random()*0.3, age: 0, vel: v });
+      }
+
+      missileCD = 1.8;
+    }
+
+    function fireTesla() {
+      if (!enemyAlive) return;
+      const start = getTeslaTopPos();
+      const end = enemyG.position.clone();
+      end.y += 0.1;
+
+      const segs = 8;
+      const pts = [], pts2 = [];
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const p = new THREE.Vector3().lerpVectors(start, end, t);
+        if (i > 0 && i < segs) {
+          p.x += (Math.random()-0.5)*0.35;
+          p.z += (Math.random()-0.5)*0.35;
+          p.y += (Math.random()-0.5)*0.2;
+        }
+        pts.push(p.clone());
+        const p2 = p.clone();
+        if (i > 0 && i < segs) {
+          p2.x += (Math.random()-0.5)*0.15;
+          p2.z += (Math.random()-0.5)*0.15;
+        }
+        pts2.push(p2);
+      }
+
+      const bolt = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: 0x88ddff, transparent: true, opacity: 1 })
+      );
+      scene.add(bolt);
+      const bolt2 = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts2),
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 })
+      );
+      scene.add(bolt2);
+
+      const glow = new THREE.PointLight(0x88ddff, 3, 3);
+      glow.position.copy(end);
+      scene.add(glow);
+
+      particles.push({ mesh: bolt, type: 'tesla', life: 1, maxL: 0.15, age: 0 });
+      particles.push({ mesh: bolt2, type: 'tesla', life: 1, maxL: 0.12, age: 0 });
+      particles.push({ mesh: glow, type: 'light', life: 1, maxL: 0.12, age: 0 });
+
+      const exp = new THREE.Mesh(sph(0.2, 8, 8),
+        M2(0x88ddff, { e: 0x88ddff, ei: 3, t: true, o: 1 }));
+      exp.position.copy(end);
+      scene.add(exp);
+      particles.push({ mesh: exp, type: 'explode', life: 1, maxL: 0.15, age: 0, ss: 3 });
+
+      // 暗能量黑雾
+      for (let i = 0; i < 12; i++) {
+        const c = new THREE.Mesh(sph(0.03 + Math.random()*0.05, 6, 6),
+          M2(0x1a1a2a, { t: true, o: 0.6 }));
+        c.position.copy(end);
+        c.position.add(new THREE.Vector3((Math.random()-0.5)*0.2, (Math.random()-0.5)*0.1, (Math.random()-0.5)*0.2));
+        const v = new THREE.Vector3((Math.random()-0.5)*0.8, 0.2+Math.random()*0.5, (Math.random()-0.5)*0.8);
+        scene.add(c);
+        particles.push({ mesh: c, type: 'smoke', life: 1, maxL: 0.8+Math.random()*0.4, age: 0, vel: v });
+      }
+
+      takeDamage(45);
+      teslaCD = 0.9;
+    }
+
+    function updateMissiles(dt) {
+      for (let i = missileProj.length - 1; i >= 0; i--) {
+        const m = missileProj[i];
+        if (!m.alive) {
+          scene.remove(m.mesh); scene.remove(m.tip); scene.remove(m.flame);
+          missileProj.splice(i, 1); continue;
+        }
+        m.age += dt;
+
+        if (enemyAlive) {
+          const tgt = enemyG.position.clone();
+          tgt.y += 0.1;
+          const toTgt = new THREE.Vector3().subVectors(tgt, m.pos).normalize();
+          m.dir.lerp(toTgt, 0.04).normalize();
+        }
+
+        m.pos.add(m.dir.clone().multiplyScalar(m.spd * dt));
+        m.mesh.position.copy(m.pos);
+        m.mesh.lookAt(m.pos.clone().add(m.dir));
+        m.tip.position.copy(m.pos);
+        m.tip.position.add(m.dir.clone().multiplyScalar(0.07));
+        m.flame.position.copy(m.pos);
+
+        if (m.age % 0.03 < dt) {
+          const t = new THREE.Mesh(sph(0.015, 4, 4),
+            M2(0x888866, { t: true, o: 0.4 }));
+          t.position.copy(m.pos);
+          t.position.add(new THREE.Vector3((Math.random()-0.5)*0.04, (Math.random()-0.5)*0.04, (Math.random()-0.5)*0.04));
+          scene.add(t);
+          particles.push({ mesh: t, type: 'trail', life: 1, maxL: 0.3+Math.random()*0.2, age: 0 });
+        }
+
+        const dist = m.pos.distanceTo(m.target);
+        if (dist < 0.5 || m.age > 4) {
+          if (dist < 0.6 && enemyAlive) {
+            takeDamage(35);
+            enemyG.children.forEach(ch => {
+              if (ch.material) { ch.material.emissive = new THREE.Color(0xff4400); ch.material.emissiveIntensity = 3; }
+            });
+            setTimeout(() => {
+              enemyG.children.forEach(ch => {
+                if (ch.material) { ch.material.emissive = new THREE.Color(0x000000); ch.material.emissiveIntensity = 0; }
+              });
+            }, 120);
+          }
+          createMissileExplosion(m.pos);
+          m.alive = false;
+        }
+      }
+    }
+
+    // ═══════════════════════════════════════════════════
+    //  动画
+    // ═══════════════════════════════════════════════════
+    const clock = new THREE.Clock();
+
+    function animate() {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const now = performance.now();
+
+      // 敌人沿路径移动
+      if (enemyAlive) {
+        pathProgress += dt * 0.08;
+        if (pathProgress >= 1 && enemyG.visible) {
+          // 到达终点 → 消失
+          createExplosion(enemyG.position.clone());
+          enemyG.visible = false;
+          enemyAlive = false;
+          setTimeout(() => {
+            pathProgress = 0;
+            enemyG.visible = true;
+            enemyAlive = true;
+          }, 2000);
+        }
+        const pp = curve.getPoint(pathProgress);
+        const ph = getH(pp.x, pp.z) + 0.05;
+        enemyG.position.set(pp.x, ph, pp.z);
+        // 朝向路径方向
+        const tangent = curve.getTangent(pathProgress);
+        enemyG.rotation.y = Math.atan2(tangent.x, tangent.z);
+        // 悬浮
+        enemyG.position.y += Math.sin(now * 0.003 + pathProgress * 10) * 0.04;
+
+        // 蜘蛛腿动画
+        enemyG.children.forEach(ch => {
+          if (ch.userData?.legIndex !== undefined) {
+            const speed = 3 + ch.userData.legIndex * 0.5;
+            const legPhase = ch.userData.legIndex / 3;
+            const side = ch.userData.side || 1;
+            ch.position.y = -0.06 + Math.sin(now * 0.008 * speed + legPhase * Math.PI) * 0.015;
+            ch.rotation.z = side * (0.4 + Math.sin(now * 0.008 * speed + legPhase * Math.PI) * 0.15);
+          }
+        });
+        // 眼睛脉冲
+        enemyG.children.forEach(ch => {
+          if (ch.userData?.isEye) {
+            ch.material.emissiveIntensity = 1.5 + Math.sin(now * 0.01) * 0.8;
+          }
+        });
+        // 尾部发光脉冲
+        enemyG.children.forEach(ch => {
+          if (ch.userData?.isTailGlow) {
+            ch.material.emissiveIntensity = 1 + Math.sin(now * 0.006) * 0.6;
+          }
+        });
+      }
+
+      // 瞄准
+      const aimed = aim();
+
+      // 自动攻击
+      if (enemyAlive && aimed && !isCharging && attackCD <= 0 && enemyG.visible) {
+        startCharge();
+      }
+
+      if (isCharging) updateCharge(dt);
+      if (attackCD > 0) attackCD -= dt;
+      updateProj(dt);
+
+      // ── 导弹塔 AI ──
+      if (enemyAlive && missileCD <= 0 && enemyG.visible) {
+        const mDist = missileTower.position.distanceTo(enemyG.position);
+        if (mDist < 7) fireMissile();
+      }
+      if (missileCD > 0) missileCD -= dt;
+      updateMissiles(dt);
+
+      // ── 电磁塔 AI ──
+      if (enemyAlive && teslaCD <= 0 && enemyG.visible) {
+        const tDist = teslaTower.position.distanceTo(enemyG.position);
+        if (tDist < 5.5) fireTesla();
+      }
+      if (teslaCD > 0) teslaCD -= dt;
+
+      updateParticles(dt);
+      updateRecoil(dt);
+
+      // 雷达旋转
+      radar.rotation.y += dt * 2;
+
+      // 指示灯脉冲
+      ind.material.emissiveIntensity = 0.6 + Math.sin(now * 0.005) * 0.5;
+
+      // 能量核心脉冲
+      core.material.emissiveIntensity = 1 + Math.sin(now * 0.004) * 0.5;
+
+      // ── 导弹塔动画 ──
+      missileTower.children.forEach(ch => {
+        if (ch.userData?.isMissilePod) {
+          ch.rotation.y = Math.sin(now * 0.0008) * 0.6;
+          ch.children.forEach(sub => {
+            if (sub.userData?.isRadarDish) sub.rotation.y += dt * 3;
+          });
+        }
+      });
+
+      // ── 电磁塔动画 ──
+      teslaTower.children.forEach(ch => {
+        if (ch.geometry?.type === 'TorusGeometry' && ch.material?.color?.getHex?.() === 0x44ddff) {
+          ch.rotation.x += dt * 0.5;
+        }
+      });
+      teslaTower.children.forEach(ch => {
+        if (ch.userData?.isTeslaBall) {
+          ch.material.emissiveIntensity = 1.5 + Math.sin(now * 0.006) * 0.8;
+        }
+      });
+
+      // ── 传送门动画 ──
+      scene.children.forEach(ch => {
+        if (ch.userData?.isPortalRing) {
+          ch.material.opacity = 0.2 + Math.sin(now * 0.003) * 0.08;
+          ch.rotation.z += dt * 0.3;
+        }
+        if (ch.userData?.isPortalInnerRing) {
+          ch.material.opacity = 0.15 + Math.sin(now * 0.004 + 1) * 0.08;
+          ch.rotation.z -= dt * 0.5;
+        }
+        if (ch.userData?.isPortalTopRing) {
+          ch.position.y += Math.sin(now * 0.003 + ch.userData.pillarPhase) * dt * 0.05;
+          ch.rotation.y += dt * 0.8;
+          ch.material.opacity = 0.2 + Math.sin(now * 0.004) * 0.1;
+        }
+        if (ch.userData?.isPortalPillar) {
+          const baseY = ch.userData.pillarPhase === 0 ? spawnH : endH;
+          ch.position.y = baseY + 0.25 + Math.sin(now * 0.003 + ch.userData.pillarAngle) * 0.08;
+          ch.material.opacity = 0.35 + Math.sin(now * 0.004 + ch.userData.pillarAngle) * 0.15;
+        }
+        if (ch.userData?.isPortalBeam) {
+          ch.material.opacity = 0.3 + Math.sin(now * 0.005) * 0.15;
+          ch.scale.y = 1 + Math.sin(now * 0.004) * 0.1;
+        }
+        if (ch.userData?.isPortalOrb) {
+          const baseY = ch.userData.orbPhase === 0 ? spawnH : endH;
+          const angle = now * 0.002 + ch.userData.orbIndex * Math.PI / 3;
+          ch.position.x = (ch.userData.orbPhase === 0 ? spawnPos.x : endPos.x) + Math.cos(angle) * 0.45;
+          ch.position.z = (ch.userData.orbPhase === 0 ? spawnPos.z : endPos.z) + Math.sin(angle) * 0.45;
+          ch.position.y = baseY + 0.25 + Math.sin(now * 0.005 + ch.userData.orbIndex) * 0.1;
+          ch.material.emissiveIntensity = 1.5 + Math.sin(now * 0.006 + ch.userData.orbIndex) * 0.8;
+        }
+      });
+
+      orbit.update();
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+
+    // ═══════════════════════════════════════════════════
+    //  UI & 键盘
+    // ═══════════════════════════════════════════════════
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'f' || e.key === ' ') {
+        e.preventDefault();
+        if (!isCharging && attackCD <= 0 && enemyAlive) startCharge();
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      const w = c.clientWidth, h = c.clientHeight;
+      camera.aspect = w / h; camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    });
+
+    // ═══════════════════════════════════════════════════
+    //  启动
+    // ═══════════════════════════════════════════════════
+    animate();
+  </script>
+</body>
+</html>
